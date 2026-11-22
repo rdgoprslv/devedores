@@ -58,7 +58,8 @@ h1,h2,h3{margin:0}
 button,input,select,textarea{font:inherit;color:inherit}
 [hidden]{display:none!important}
 
-.topbar{background:var(--surface);border-bottom:1px solid var(--border);padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;position:sticky;top:0;z-index:5}
+.topbar{background:var(--surface);border-bottom:1px solid var(--border);padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;position:sticky;top:0;z-index:5;transition:transform .25s ease}
+.topbar.hidden{transform:translateY(-100%)}
 .topbar h1{font-size:1.15rem}
 .fileinfo{display:flex;align-items:center;gap:8px;flex:1;min-width:180px;color:var(--muted);font-size:.9rem}
 .fileinfo .name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px}
@@ -182,6 +183,7 @@ label small{font-weight:400;color:var(--muted)}
     <p>Seus dados ficam em um arquivo no seu dispositivo (formato JSON), independente deste aplicativo. Nada é enviado para a internet.</p>
     <div class="row">
       <button class="btn primary" id="welcomeNew" type="button">Criar novo arquivo</button>
+      <button class="btn primary" id="welcomeLast" type="button" hidden>Reabrir último arquivo</button>
       <button class="btn" id="welcomeOpen" type="button">Abrir arquivo existente</button>
     </div>
     <p id="compatNote" class="hint" hidden></p>
@@ -192,7 +194,6 @@ label small{font-weight:400;color:var(--muted)}
     <div class="stats">
       <div class="card stat"><div class="label">Total de dívidas</div><div class="value" id="stTotal">0</div></div>
       <div class="card stat"><div class="label">Valor total em aberto</div><div class="value" id="stOpen">R$ 0,00</div></div>
-      <div class="card stat"><div class="label">Dívidas quitadas</div><div class="value" id="stPaid">0</div></div>
     </div>
     <div class="toolbar">
       <input type="search" id="search" placeholder="Pesquisar pelo nome do devedor" aria-label="Pesquisar pelo nome do devedor">
@@ -593,6 +594,27 @@ const state = {
   opCtx: null        // contexto do diálogo de operação
 };
 
+/** Guarda só a REFERÊNCIA (handle) do último arquivo aberto, em IndexedDB. Os dados em si nunca são copiados para o navegador. */
+const Handles = {
+  _db() {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open('devedores-ref', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('h');
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+  },
+  async _tx(mode, fn) {
+    const db = await Handles._db();
+    return new Promise((res, rej) => {
+      const t = db.transaction('h', mode); const req = fn(t.objectStore('h'));
+      t.oncomplete = () => { db.close(); res(req && req.result); }; t.onerror = t.onabort = () => { db.close(); rej(t.error); };
+    });
+  },
+  async remember(handle) { try { await Handles._tx('readwrite', (s) => s.put(handle, 'last')); } catch (_) {} },
+  async recall() { try { return (await Handles._tx('readonly', (s) => s.get('last'))) || null; } catch (_) { return null; } },
+  async forget() { try { await Handles._tx('readwrite', (s) => s.delete('last')); } catch (_) {} }
+};
+
 const Storage = {
   serialize() { return JSON.stringify(state.data, null, 2); },
 
@@ -618,6 +640,7 @@ const Storage = {
       const h = await window.showSaveFilePicker({ suggestedName: state.fileName || DEFAULT_NAME, types: FILE_TYPES });
       await Storage.writeHandle(h, text);
       state.handle = h; state.fileName = h.name;
+      Handles.remember(h);
       return;
     }
     Storage.download(text, state.fileName || DEFAULT_NAME);   // alternativa: baixa o arquivo
@@ -682,6 +705,7 @@ const Actions = {
       if (FSA) {
         handle = await window.showSaveFilePicker({ suggestedName: DEFAULT_NAME, types: FILE_TYPES });
         name = handle.name;
+        Handles.remember(handle);
       }
       state.data = Model.newData(); state.handle = handle; state.fileName = name;
       state.view = 'list'; state.currentId = null; state.error = null;
@@ -704,6 +728,7 @@ const Actions = {
         if (handle.requestPermission && (await handle.requestPermission({ mode: 'readwrite' })) !== 'granted') usable = null;
       } catch (_) { usable = null; }
       loadText(text, file.name, usable);
+      Handles.remember(handle);
       UI.hideBanner();
       UI.renderAll();
       if (!usable) UI.showBanner('Sem permissão de gravação neste arquivo. Use "Salvar" para escolher onde gravar.', 'error');
@@ -808,7 +833,6 @@ const UI = {
     const debts = state.data.debts;
     $('stTotal').textContent = debts.length;
     $('stOpen').textContent = Money.format(debts.reduce((s, d) => s + Model.balance(d), 0));
-    $('stPaid').textContent = debts.filter(Model.isPaid).length;
 
     const q = norm($('search').value.trim());
     const f = $('filter').value;
@@ -1002,6 +1026,23 @@ if (!FSA) {
   n.hidden = false;
   n.textContent = 'Este navegador não permite gravar diretamente em arquivos. Você poderá abrir um arquivo existente e usar "Salvar (baixar)" para guardar as alterações. Para gravação automática, use Chrome, Edge ou Opera em computador.';
 }
+/* ---- cabeçalho: some ao rolar para baixo, volta ao rolar para cima ---- */
+(function () {
+  const bar = document.querySelector('.topbar');
+  let lastY = window.scrollY, ticking = false;
+  function update() {
+    const y = Math.max(0, window.scrollY), dy = y - lastY;
+    if (y < 20) bar.classList.remove('hidden');                       // no topo: sempre visível
+    else if (dy > 6) bar.classList.add('hidden');                     // rolando para baixo
+    else if (dy < -6) bar.classList.remove('hidden');                 // rolando para cima
+    if (Math.abs(dy) > 6 || y < 20) lastY = y;
+    ticking = false;
+  }
+  window.addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(update); } }, { passive: true });
+  // se o foco entrar no cabeçalho (teclado), garante que ele apareça
+  bar.addEventListener('focusin', () => bar.classList.remove('hidden'));
+})();
+
 /* ---- temas ---- */
 $('themeSel').value = document.documentElement.getAttribute('data-theme') || 'auto';
 $('themeSel').onchange = (e) => {
@@ -1024,6 +1065,48 @@ if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
 }
 
 UI.renderAll();
+
+/* ---- ao iniciar: reabre o último arquivo (se o navegador permitir) ---- */
+(async function reopenLast() {
+  if (!FSA || !window.indexedDB) return;
+  const handle = await Handles.recall();
+  if (!handle || state.data) return;
+  const btn = $('welcomeLast');
+
+  async function openIt() {
+    try {
+      const file = await handle.getFile();
+      const text = await file.text();
+      if (state.data) return;                       // o usuário já abriu outro arquivo nesse meio tempo
+      loadText(text, file.name, handle);
+      UI.hideBanner(); btn.hidden = true; UI.renderAll();
+    } catch (e) {
+      btn.hidden = true;
+      if (e && e.name === 'NotFoundError') {
+        await Handles.forget();
+        UI.showBanner('O último arquivo não foi encontrado (foi movido ou apagado). Abra o arquivo manualmente.', 'error');
+      } else {
+        UI.showBanner('Não foi possível reabrir o último arquivo: ' + (e && e.message || e), 'error');
+      }
+    }
+  }
+
+  let perm = 'prompt';
+  try { perm = await handle.queryPermission({ mode: 'readwrite' }); } catch (_) {}
+  if (perm === 'granted') { await openIt(); return; }        // permissão ainda válida: abre sozinho
+
+  // O navegador exige um clique para renovar a permissão
+  btn.textContent = 'Reabrir ' + handle.name;
+  btn.hidden = false;
+  btn.onclick = async () => {
+    try {
+      if ((await handle.requestPermission({ mode: 'readwrite' })) !== 'granted') {
+        UI.showBanner('Sem permissão para acessar o arquivo. Use "Abrir arquivo existente".', 'error'); return;
+      }
+    } catch (e) { UI.showBanner('Não foi possível pedir permissão: ' + (e && e.message || e), 'error'); return; }
+    await openIt();
+  };
+})();
 </script>
 </body>
 </html>
