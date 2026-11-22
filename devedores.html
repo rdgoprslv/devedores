@@ -3,8 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
 <title>Controle de Devedores</title>
+<script>
+/* Aplica o tema salvo antes da renderização (evita piscar). É só uma preferência visual; os dados ficam no arquivo. */
+(function () {
+  var t = 'auto';
+  try { var s = localStorage.getItem('devedores-tema'); if (['auto', 'light', 'dark', 'pastel'].indexOf(s) >= 0) t = s; } catch (e) {}
+  document.documentElement.setAttribute('data-theme', t);
+})();
+</script>
 <!-- PWA (opcional): só ativa quando manifest.webmanifest, sw.js e os ícones estão ao lado deste arquivo, em HTTPS -->
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#2459d6">
@@ -17,17 +24,32 @@
 /* ==========================================================================
    ESTILOS
    ========================================================================== */
+/* Temas: html[data-theme] = auto (segue o sistema) | light | dark | pastel */
 :root{
+  color-scheme:light;
   --bg:#f4f6f9; --surface:#ffffff; --text:#1c2430; --muted:#657083; --border:#dde2ea;
   --primary:#2459d6; --primary-text:#fff; --danger:#c62f2f; --ok:#16794a; --ok-bg:#dff5e8;
   --warn:#9a5b00; --warn-bg:#fdf0d5; --shadow:0 1px 3px rgba(20,30,50,.08),0 4px 14px rgba(20,30,50,.05);
 }
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#12161c; --surface:#1b212a; --text:#e6eaf0; --muted:#97a2b3; --border:#2c3542;
+  --primary:#5b8cff; --primary-text:#0b1220; --danger:#ff7676; --ok:#58d391; --ok-bg:#173526;
+  --warn:#f2b84b; --warn-bg:#3a2d12; --shadow:none;
+}
 @media (prefers-color-scheme:dark){
-  :root{
+  :root[data-theme="auto"]{
+    color-scheme:dark;
     --bg:#12161c; --surface:#1b212a; --text:#e6eaf0; --muted:#97a2b3; --border:#2c3542;
     --primary:#5b8cff; --primary-text:#0b1220; --danger:#ff7676; --ok:#58d391; --ok-bg:#173526;
     --warn:#f2b84b; --warn-bg:#3a2d12; --shadow:none;
   }
+}
+:root[data-theme="pastel"]{
+  color-scheme:light;
+  --bg:#f6f0fb; --surface:#fffdfb; --text:#4a4458; --muted:#8a8099; --border:#e8def2;
+  --primary:#7a68b5; --primary-text:#fff; --danger:#c4566f; --ok:#3a8f6d; --ok-bg:#d9f2e6;
+  --warn:#a8742a; --warn-bg:#fdecc8; --shadow:0 2px 10px rgba(122,104,181,.12);
 }
 *{box-sizing:border-box}
 html,body{margin:0}
@@ -86,6 +108,11 @@ tbody tr:last-child td{border-bottom:0}
 td.num,th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 #debtRows tr{cursor:pointer}
 #debtRows tr:hover{background:color-mix(in srgb,var(--primary) 7%,transparent)}
+.progress{height:5px;border-radius:99px;background:var(--border);overflow:hidden}
+.progress>span{display:block;height:100%;border-radius:99px;background:var(--primary);transition:width .3s}
+.progress.done>span{background:var(--ok)}
+.prog-label{font-size:.78rem;color:var(--muted);margin-top:4px}
+.themesel{width:auto;padding:6px 10px;font-size:.88rem}
 .empty{padding:28px;text-align:center;color:var(--muted)}
 .pos{color:var(--ok)} .neg{color:var(--danger)}
 .desc-cell{color:var(--muted);max-width:280px;overflow-wrap:anywhere}
@@ -115,6 +142,8 @@ label small{font-weight:400;color:var(--muted)}
   table.resp tr{padding:10px 14px;border-bottom:1px solid var(--border)}
   table.resp td{border:0;padding:3px 0;display:flex;justify-content:space-between;gap:12px;text-align:right}
   table.resp td::before{content:attr(data-label);color:var(--muted);font-size:.8rem;text-align:left;flex:none}
+  table.resp td.prog{display:block;text-align:left;padding-top:8px}
+  table.resp td.prog::before{content:none}
   .desc-cell{max-width:none}
 }
 </style>
@@ -133,6 +162,12 @@ label small{font-weight:400;color:var(--muted)}
     <button class="btn primary" id="btnSave" type="button" disabled>Salvar</button>
     <button class="btn" id="btnBackup" type="button" disabled>Backup</button>
     <button class="btn" id="btnInstall" type="button" hidden>Instalar app</button>
+    <select id="themeSel" class="themesel" aria-label="Tema">
+      <option value="auto">Tema: sistema</option>
+      <option value="light">Tema: claro</option>
+      <option value="dark">Tema: escuro</option>
+      <option value="pastel">Tema: pastel</option>
+    </select>
   </div>
 </header>
 
@@ -170,7 +205,7 @@ label small{font-weight:400;color:var(--muted)}
     </div>
     <div class="card" style="overflow:hidden">
       <table class="resp">
-        <thead><tr><th>Devedor</th><th>Descrição</th><th class="num">Valor original</th><th class="num">Em aberto</th><th>Situação</th></tr></thead>
+        <thead><tr><th>Devedor</th><th>Descrição</th><th class="num">Valor original</th><th class="num">Em aberto</th><th style="min-width:130px">Progresso</th></tr></thead>
         <tbody id="debtRows"></tbody>
       </table>
       <div class="empty" id="listEmpty" hidden></div>
@@ -365,6 +400,12 @@ const Model = {
   balance(debt) { return debt.ops[debt.ops.length - 1].balanceAfter; },
   original(debt) { return debt.ops[0].amountCents; },
   isPaid(debt) { return Model.balance(debt) === 0; },
+  /** Percentual pago (0–100, inteiro): total deduzido / total devido. Só chega a 100 quando o saldo é zero. */
+  progressPct(debt) {
+    let owed = 0, paid = 0;
+    for (const o of debt.ops) { if (o.type === 'deduct') paid += o.amountCents; else owed += o.amountCents; }
+    return owed > 0 ? Math.floor((paid * 100) / owed) : 0;
+  },
 
   /** Recalcula balanceAfter de todas as operações; recusa saldo negativo ou acima do limite. */
   recompute(ops) {
@@ -786,11 +827,21 @@ const UI = {
         h('td', { 'data-label': 'Descrição', class: 'desc-cell' }, d.description || '—'),
         h('td', { 'data-label': 'Valor original', class: 'num' }, Money.format(Model.original(d))),
         h('td', { 'data-label': 'Em aberto', class: 'num' }, Money.format(Model.balance(d))),
-        h('td', { 'data-label': 'Situação' }, UI.statusBadge(d))));
+        h('td', { class: 'prog' }, UI.progressBar(d))));
     }
     const empty = $('listEmpty');
     empty.hidden = rows.length > 0;
     empty.textContent = debts.length === 0 ? 'Nenhuma dívida cadastrada. Clique em "Adicionar dívida" para começar.' : 'Nenhuma dívida encontrada com esses filtros.';
+  },
+
+  /** Barra fina: parte já paga do total devido (valor original + acréscimos). */
+  progressBar(d) {
+    const pct = Model.progressPct(d);
+    const done = Model.isPaid(d);
+    return h('div', {},
+      h('div', { class: 'progress' + (done ? ' done' : ''), role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct, 'aria-label': 'Progresso de pagamento' },
+        h('span', { style: 'width:' + pct + '%' })),
+      h('div', { class: 'prog-label' }, done ? 'Quitada' : pct + '% pago'));
   },
 
   statusBadge(d) {
@@ -951,6 +1002,13 @@ if (!FSA) {
   n.hidden = false;
   n.textContent = 'Este navegador não permite gravar diretamente em arquivos. Você poderá abrir um arquivo existente e usar "Salvar (baixar)" para guardar as alterações. Para gravação automática, use Chrome, Edge ou Opera em computador.';
 }
+/* ---- temas ---- */
+$('themeSel').value = document.documentElement.getAttribute('data-theme') || 'auto';
+$('themeSel').onchange = (e) => {
+  document.documentElement.setAttribute('data-theme', e.target.value);
+  try { localStorage.setItem('devedores-tema', e.target.value); } catch (_) {}
+};
+
 /* ---- PWA: botão de instalação e service worker (só em http/https; ignora falhas) ---- */
 let installEvt = null;
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('btnInstall').hidden = false; });
