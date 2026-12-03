@@ -98,7 +98,7 @@ main{max-width:1000px;margin:0 auto;padding:16px}
 
 .toolbar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px}
 .toolbar input[type=search]{flex:1;min-width:180px}
-input[type=search],input[type=text],select,textarea{background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:9px 12px;width:100%}
+input[type=search],input[type=text],input[type=date],select,textarea{background:var(--surface);border:1px solid var(--border);border-radius:9px;padding:9px 12px;width:100%}
 .toolbar select{width:auto}
 input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--primary);outline-offset:1px}
 
@@ -109,7 +109,25 @@ tbody tr:last-child td{border-bottom:0}
 td.num,th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
 #debtRows tr{cursor:pointer}
 #debtRows tr:hover{background:color-mix(in srgb,var(--primary) 7%,transparent)}
-.progress{height:5px;border-radius:99px;background:var(--border);overflow:hidden}
+.progress{position:relative;height:5px;border-radius:99px;background:var(--border)}
+.progress .gap{position:absolute;top:0;height:100%;background:var(--warn);opacity:.55;border-radius:99px}
+.progress .gap.late{background:var(--danger);opacity:.8}
+.progress .tick{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:var(--text);opacity:.65;border-radius:1px}
+.prog-plan{font-size:.78rem;margin-top:2px;color:var(--muted)}
+.prog-plan.late{color:var(--danger);font-weight:600}
+#debtRows tr.late{box-shadow:inset 4px 0 0 var(--danger)}
+#debtRows tr.soon{box-shadow:inset 4px 0 0 var(--warn)}
+.name-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.stat.clickable{cursor:pointer}
+.stat.clickable:hover{border-color:var(--danger)}
+.stat.clickable .value{color:var(--danger)}
+.stat-sub{font-size:.82rem;color:var(--muted);margin-top:2px}
+.alert{border:1px solid var(--border);border-left-width:5px;border-radius:10px;padding:10px 14px;margin:12px 0 0;background:var(--surface)}
+.alert.late{border-color:var(--danger);background:color-mix(in srgb,var(--danger) 9%,var(--surface))}
+.alert.soon{border-color:var(--warn);background:var(--warn-bg)}
+.alert.ok{border-color:var(--ok)}
+dialog{max-height:92vh;overflow:auto}
 .progress>span{display:block;height:100%;border-radius:99px;background:var(--primary);transition:width .3s}
 .progress.done>span{background:var(--ok)}
 .prog-label{font-size:.78rem;color:var(--muted);margin-top:4px}
@@ -120,7 +138,8 @@ td.num,th.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-n
 
 .detail-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0 16px}
 .detail-head .sub{color:var(--muted);overflow-wrap:anywhere}
-.detail-actions{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}
+.detail-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:16px 0}
+.detail-actions .btn{width:100%;padding:12px 10px;text-align:center}
 .section-title{margin:20px 0 10px;font-size:1.05rem}
 .rev{display:block;font-size:.78rem;color:var(--muted);margin-top:3px}
 .tag-edit{font-size:.72rem;color:var(--warn);background:var(--warn-bg);border-radius:6px;padding:1px 6px;margin-left:6px}
@@ -194,12 +213,16 @@ label small{font-weight:400;color:var(--muted)}
     <div class="stats">
       <div class="card stat"><div class="label">Total de dívidas</div><div class="value" id="stTotal">0</div></div>
       <div class="card stat"><div class="label">Valor total em aberto</div><div class="value" id="stOpen">R$ 0,00</div></div>
+      <div class="card stat clickable" id="stLateCard" role="button" tabindex="0" hidden title="Mostrar só as dívidas em atraso">
+        <div class="label">Em atraso</div><div class="value" id="stLate">0</div><div class="stat-sub" id="stLateAmt"></div>
+      </div>
     </div>
     <div class="toolbar">
       <input type="search" id="search" placeholder="Pesquisar pelo nome do devedor" aria-label="Pesquisar pelo nome do devedor">
       <select id="filter" aria-label="Filtrar por situação">
         <option value="all">Todas</option>
-        <option value="pending">Pendentes</option>
+        <option value="pending" selected>Pendentes</option>
+        <option value="late">Em atraso</option>
         <option value="paid">Quitadas</option>
       </select>
       <button class="btn primary" id="btnAddDebt" type="button">+ Adicionar dívida</button>
@@ -216,6 +239,7 @@ label small{font-weight:400;color:var(--muted)}
   <!-- Detalhes da dívida -->
   <section id="viewDetail" hidden>
     <button class="btn small" id="btnBack" type="button">← Voltar à lista</button>
+    <div id="dAlert" class="alert" hidden></div>
     <div class="detail-head">
       <div>
         <h2 id="dDebtor"></h2>
@@ -242,6 +266,14 @@ label small{font-weight:400;color:var(--muted)}
         <tbody id="histRows"></tbody>
       </table>
     </div>
+    <details id="schedBox" class="card" style="margin-top:12px;padding:12px 16px" hidden>
+      <summary>Cronograma de parcelas (<span id="schedCount">0</span>)</summary>
+      <table class="resp" style="margin-top:8px">
+        <thead><tr><th>Parcela</th><th>Vencimento</th><th class="num">Valor</th><th>Situação</th></tr></thead>
+        <tbody id="schedRows"></tbody>
+      </table>
+      <p class="hint" id="schedNote" hidden></p>
+    </details>
     <details id="removedBox" class="card" style="margin-top:12px;padding:12px 16px" hidden>
       <summary>Operações excluídas (<span id="removedCount">0</span>)</summary>
       <div id="removedRows" style="margin-top:8px"></div>
@@ -263,6 +295,18 @@ label small{font-weight:400;color:var(--muted)}
     <label>Descrição da dívida <small>(opcional)</small>
       <textarea id="fDesc" rows="3" maxlength="500"></textarea>
     </label>
+    <label>Data de início da dívida <small>(se vazio, hoje)</small>
+      <input type="date" id="fStart">
+    </label>
+    <div class="two">
+      <label>Valor da parcela (R$) <small>(opcional)</small>
+        <input type="text" id="fInst" inputmode="decimal" placeholder="0,00" autocomplete="off">
+      </label>
+      <label>Período (dias) <small>(opcional)</small>
+        <input type="text" id="fPeriod" inputmode="numeric" placeholder="30" autocomplete="off">
+      </label>
+    </div>
+    <p class="hint">Com parcela e período, o app calcula os vencimentos (início + cada período) e avisa quando houver atraso. Preencha os dois ou nenhum.</p>
     <p class="form-error" id="debtError"></p>
     <div class="dlg-actions">
       <button class="btn" type="button" id="debtCancel">Cancelar</button>
@@ -369,11 +413,12 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 /* ==========================================================================
    2. MODELO DE DADOS — regras de negócio, sem nenhuma dependência de interface
    --------------------------------------------------------------------------
-   Formato do arquivo (JSON, versão 1):
+   Formato do arquivo (JSON, versão 2):
    {
-     "app": "devedores", "version": 1, "createdAt": ISO, "updatedAt": ISO,
+     "app": "devedores", "version": 2, "createdAt": ISO, "updatedAt": ISO,
      "debts": [{
         "id", "debtor", "description", "createdAt",
+        "startDate": "AAAA-MM-DD" (início da dívida), "installmentCents"?: inteiro, "periodDays"?: inteiro,
         "ops": [{ "id", "type": "create"|"deduct"|"add", "amountCents",
                   "description", "at", "balanceAfter",
                   "editedAt"?, "revisions"?: [{ "at", "amountCents", "description" }] }]
@@ -383,15 +428,37 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
    recalculado a partir da soma das operações.
    ========================================================================== */
 const APP_ID = 'devedores';
-const DATA_VERSION = 1;
+const DATA_VERSION = 2;
 const TYPE_LABEL = { create: 'Criação', deduct: 'Dedução', add: 'Acréscimo' };
 
 /** Migrações: MIGRATIONS[n] converte um arquivo da versão n para a versão n+1. */
 const MIGRATIONS = {
-  // 1: (d) => { ...; d.version = 2; return d; },
+  // v1 -> v2: acrescenta campos opcionais de parcelamento (startDate, installmentCents, periodDays).
+  // Dívidas antigas não precisam de nada: sem parcela/período elas simplesmente não são avaliadas quanto a atraso.
+  1: (d) => { d.version = 2; return d; },
 };
 
 function fail(msg) { throw new Error(msg); }
+
+/** Datas "AAAA-MM-DD" (sem horário/fuso): contas de dias feitas em UTC para evitar problemas de horário de verão. */
+const Dates = {
+  _p: (n) => String(n).padStart(2, '0'),
+  fromLocal(d) { return d.getFullYear() + '-' + Dates._p(d.getMonth() + 1) + '-' + Dates._p(d.getDate()); },
+  today() { return Dates.fromLocal(new Date()); },
+  valid(s) {
+    if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+    const [y, m, d] = s.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+  },
+  toDays(s) { const [y, m, d] = s.split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 86400000); },
+  fromDays(n) {
+    const dt = new Date(n * 86400000);
+    return dt.getUTCFullYear() + '-' + Dates._p(dt.getUTCMonth() + 1) + '-' + Dates._p(dt.getUTCDate());
+  },
+  format(s) { const [y, m, d] = s.split('-'); return d + '/' + m + '/' + y; },
+  short(s) { const [, m, d] = s.split('-'); return d + '/' + m; }
+};
 
 const Model = {
   newData() {
@@ -408,6 +475,82 @@ const Model = {
     return owed > 0 ? Math.floor((paid * 100) / owed) : 0;
   },
 
+  /** Data de início efetiva: a informada ou, para dívidas antigas, o dia em que foi cadastrada. */
+  startOf(debt) { return debt.startDate || Dates.fromLocal(new Date(debt.createdAt)); },
+
+  /** Valida/normaliza os campos de parcelamento. Parcela e período: os dois ou nenhum. */
+  normPlan({ startDate, installmentCents, periodDays }, fallbackStart) {
+    startDate = String(startDate == null ? '' : startDate).trim() || fallbackStart;
+    if (!Dates.valid(startDate)) fail('Informe uma data de início válida.');
+    const hasI = installmentCents != null, hasP = periodDays != null;
+    if (hasI !== hasP) fail('Preencha o valor da parcela e o período em dias, ou deixe os dois em branco.');
+    if (hasI) {
+      if (!Number.isSafeInteger(installmentCents) || installmentCents <= 0 || installmentCents > MAX_CENTS) fail('O valor da parcela deve ser maior que zero.');
+      if (!Number.isInteger(periodDays) || periodDays < 1 || periodDays > 3650) fail('O período deve ser um número inteiro de dias entre 1 e 3650.');
+    }
+    return { startDate, installmentCents: hasI ? installmentCents : null, periodDays: hasP ? periodDays : null };
+  },
+
+  /**
+   * Situação de pagamento conforme o plano (vencimentos fixos: início + k × período, k = 1, 2, 3…).
+   * Tudo é derivado das operações e da data informada — nada disso é gravado no arquivo.
+   *  - A parcela k é "esperada" até o dia do vencimento e passa a estar ATRASADA no dia seguinte.
+   *  - O que já foi deduzido (em qualquer data) abate as parcelas na ordem; o total esperado nunca passa do total devido.
+   * `today` é "AAAA-MM-DD" (parâmetro para facilitar testes).
+   */
+  schedule(debt, today) {
+    today = today || Dates.today();
+    const inst = debt.installmentCents, P = debt.periodDays;
+    if (!inst || !P) return { active: false };
+    let total = 0, paid = 0;
+    for (const o of debt.ops) { if (o.type === 'deduct') paid += o.amountCents; else total += o.amountCents; }
+    const start = Dates.toDays(Model.startOf(debt)), now = Dates.toDays(today);
+    const days = now - start;
+    const n = Math.ceil(total / inst);                       // quantidade de parcelas
+    const cum = (i) => Math.min(total, i * inst);            // valor acumulado esperado até a parcela i
+    const dueDay = (i) => start + i * P;
+    const base = { active: true, installment: inst, period: P, total, paid, n, start: Model.startOf(debt) };
+    if (paid >= total) {
+      return Object.assign(base, { state: 'paid', expected: total, expectedPct: 100, overdueAmount: 0, overdueCount: 0, daysLate: 0, oldestDue: null, next: null });
+    }
+    const kExp = days >= 0 ? Math.min(n, Math.floor(days / P)) : 0;          // parcelas com vencimento até hoje
+    const kLate = days >= 1 ? Math.min(n, Math.floor((days - 1) / P)) : 0;   // parcelas já vencidas (antes de hoje)
+    const expected = cum(kExp);
+    const j = Math.floor(paid / inst) + 1;                                   // primeira parcela ainda não quitada
+    const overdueAmount = Math.max(0, cum(kLate) - paid);
+    const late = overdueAmount > 0;
+    const m = Math.max(j, kLate + 1);                                        // próxima parcela a vencer
+    const next = m <= n
+      ? { index: m, date: Dates.fromDays(dueDay(m)), inDays: dueDay(m) - now, amount: cum(m) - Math.max(paid, cum(m - 1)) }
+      : null;
+    return Object.assign(base, {
+      state: late ? 'late' : (next && next.inDays <= 3 ? 'soon' : 'ok'),
+      expected, expectedPct: Math.floor((expected * 100) / total),
+      overdueAmount, overdueCount: late ? kLate - j + 1 : 0,
+      daysLate: late ? now - dueDay(j) : 0, oldestDue: late ? Dates.fromDays(dueDay(j)) : null,
+      next
+    });
+  },
+
+  /** Cronograma de parcelas (derivado). Limita a quantidade de linhas devolvidas. */
+  installments(debt, today, limit) {
+    today = today || Dates.today(); limit = limit || 500;
+    const s = Model.schedule(debt, today);
+    if (!s.active) return { rows: [], count: 0 };
+    const start = Dates.toDays(s.start), now = Dates.toDays(today);
+    const cum = (i) => Math.min(s.total, i * s.installment);
+    const rows = [];
+    for (let i = 1; i <= Math.min(s.n, limit); i++) {
+      const prev = cum(i - 1), c = cum(i), due = start + i * s.period;
+      let status;
+      // parcela parcialmente paga continua "atrasada/hoje/futura"; o quanto já foi pago vem em paidPart
+      if (s.paid >= c) status = 'paid';
+      else status = due < now ? 'late' : (due === now ? 'today' : 'future');
+      rows.push({ index: i, date: Dates.fromDays(due), amount: c - prev, status, paidPart: Math.max(0, Math.min(c, s.paid) - prev) });
+    }
+    return { rows, count: s.n };
+  },
+
   /** Recalcula balanceAfter de todas as operações; recusa saldo negativo ou acima do limite. */
   recompute(ops) {
     let run = 0;
@@ -420,14 +563,16 @@ const Model = {
     return ops;
   },
 
-  createDebt(data, { debtor, amountCents, description }) {
+  createDebt(data, { debtor, amountCents, description, startDate, installmentCents, periodDays }) {
     debtor = String(debtor || '').trim();
     description = String(description || '').trim();
     if (!debtor) fail('Informe o nome do devedor.');
     if (!Number.isSafeInteger(amountCents) || amountCents <= 0) fail('O valor inicial deve ser maior que zero.');
+    const plan = Model.normPlan({ startDate, installmentCents, periodDays }, Dates.today());
     const at = nowISO();
     const debt = {
       id: uid(), debtor, description, createdAt: at,
+      startDate: plan.startDate, installmentCents: plan.installmentCents, periodDays: plan.periodDays,
       ops: [{ id: uid(), type: 'create', amountCents, description: '', at, balanceAfter: amountCents }]
     };
     data.debts.push(debt);
@@ -473,13 +618,17 @@ const Model = {
   },
 
   /** Edita devedor, valor inicial e descrição. Valores anteriores ficam em "revisions" (da dívida e da operação de criação). */
-  editDebt(data, debt, { debtor, amountCents, description }) {
+  editDebt(data, debt, { debtor, amountCents, description, startDate, installmentCents, periodDays }) {
     debtor = String(debtor || '').trim();
     description = String(description || '').trim();
     if (!debtor) fail('Informe o nome do devedor.');
     if (!Number.isSafeInteger(amountCents) || amountCents <= 0) fail('O valor inicial deve ser maior que zero.');
+    const plan = Model.normPlan({ startDate, installmentCents, periodDays }, Model.startOf(debt));
     const amountChanged = debt.ops[0].amountCents !== amountCents;
-    const textChanged = debt.debtor !== debtor || debt.description !== description;
+    const textChanged = debt.debtor !== debtor || debt.description !== description
+      || Model.startOf(debt) !== plan.startDate
+      || (debt.installmentCents == null ? null : debt.installmentCents) !== plan.installmentCents
+      || (debt.periodDays == null ? null : debt.periodDays) !== plan.periodDays;
     if (!amountChanged && !textChanged) return false;
     const at = nowISO();
     const ops = clone(debt.ops);
@@ -490,8 +639,12 @@ const Model = {
     }
     Model.recompute(ops);          // recusa se alguma dedução posterior deixar de caber no novo valor
     if (textChanged) {
-      debt.revisions = (debt.revisions || []).concat([{ at, debtor: debt.debtor, description: debt.description }]);
+      debt.revisions = (debt.revisions || []).concat([{
+        at, debtor: debt.debtor, description: debt.description,
+        startDate: Model.startOf(debt), installmentCents: debt.installmentCents == null ? null : debt.installmentCents, periodDays: debt.periodDays == null ? null : debt.periodDays
+      }]);
       debt.debtor = debtor; debt.description = description;
+      debt.startDate = plan.startDate; debt.installmentCents = plan.installmentCents; debt.periodDays = plan.periodDays;
     }
     debt.ops = ops;
     data.updatedAt = at;
@@ -562,6 +715,10 @@ const Model = {
         if (op.revisions !== undefined && !Array.isArray(op.revisions)) fail(w + 'revisões inválidas.');
       });
       if (debt.revisions !== undefined && !Array.isArray(debt.revisions)) fail(where + 'revisões inválidas.');
+      if (debt.startDate != null && !Dates.valid(debt.startDate)) fail(where + 'data de início inválida.');
+      const hasI = debt.installmentCents != null, hasP = debt.periodDays != null;
+      if (hasI !== hasP) fail(where + 'parcela e período devem ser informados juntos.');
+      if (hasI && (!Number.isSafeInteger(debt.installmentCents) || debt.installmentCents <= 0 || !Number.isInteger(debt.periodDays) || debt.periodDays < 1 || debt.periodDays > 3650)) fail(where + 'parcela ou período inválido.');
       if (debt.removedOps !== undefined) {
         if (!Array.isArray(debt.removedOps)) fail(where + 'lista de operações excluídas inválida.');
         debt.removedOps.forEach((o) => {
@@ -834,24 +991,35 @@ const UI = {
     $('stTotal').textContent = debts.length;
     $('stOpen').textContent = Money.format(debts.reduce((s, d) => s + Model.balance(d), 0));
 
+    const today = Dates.today();
+    const sc = new Map(debts.map((d) => [d.id, Model.schedule(d, today)]));
+    const lateList = debts.filter((d) => sc.get(d.id).state === 'late');
+    $('stLateCard').hidden = !debts.some((d) => sc.get(d.id).active);          // só aparece se alguma dívida tem parcelamento
+    $('stLate').textContent = lateList.length;
+    $('stLateAmt').textContent = lateList.length ? Money.format(lateList.reduce((s, d) => s + sc.get(d.id).overdueAmount, 0)) + ' vencidos' : 'Nenhuma em atraso';
+
     const q = norm($('search').value.trim());
     const f = $('filter').value;
     const rows = debts.filter((d) => {
       if (q && !norm(d.debtor).includes(q)) return false;
       if (f === 'paid' && !Model.isPaid(d)) return false;
       if (f === 'pending' && Model.isPaid(d)) return false;
+      if (f === 'late' && sc.get(d.id).state !== 'late') return false;
       return true;
-    }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    }).sort((a, b) => f === 'late'
+      ? sc.get(b.id).daysLate - sc.get(a.id).daysLate                 // mais atrasadas primeiro
+      : b.createdAt.localeCompare(a.createdAt));
 
     const tbody = $('debtRows'); tbody.replaceChildren();
     for (const d of rows) {
       const open = () => { state.view = 'detail'; state.currentId = d.id; UI.renderAll(); window.scrollTo(0, 0); };
-      tbody.append(h('tr', { tabindex: 0, onclick: open, onkeydown: (e) => { if (e.key === 'Enter') open(); } },
-        h('td', { 'data-label': 'Devedor' }, h('strong', {}, d.debtor)),
+      const s = sc.get(d.id);
+      tbody.append(h('tr', { class: s.state === 'late' || s.state === 'soon' ? s.state : '', tabindex: 0, onclick: open, onkeydown: (e) => { if (e.key === 'Enter') open(); } },
+        h('td', { 'data-label': 'Devedor' }, h('div', { class: 'name-line' }, h('strong', {}, d.debtor), UI.planBadge(s))),
         h('td', { 'data-label': 'Descrição', class: 'desc-cell' }, d.description || '—'),
         h('td', { 'data-label': 'Valor original', class: 'num' }, Money.format(Model.original(d))),
         h('td', { 'data-label': 'Em aberto', class: 'num' }, Money.format(Model.balance(d))),
-        h('td', { class: 'prog' }, UI.progressBar(d))));
+        h('td', { class: 'prog' }, UI.progressBar(d, s))));
     }
     const empty = $('listEmpty');
     empty.hidden = rows.length > 0;
@@ -859,13 +1027,35 @@ const UI = {
   },
 
   /** Barra fina: parte já paga do total devido (valor original + acréscimos). */
-  progressBar(d) {
+  progressBar(d, s) {
     const pct = Model.progressPct(d);
     const done = Model.isPaid(d);
-    return h('div', {},
-      h('div', { class: 'progress' + (done ? ' done' : ''), role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct, 'aria-label': 'Progresso de pagamento' },
-        h('span', { style: 'width:' + pct + '%' })),
-      h('div', { class: 'prog-label' }, done ? 'Quitada' : pct + '% pago'));
+    s = s || Model.schedule(d);
+    const showPlan = s.active && !done;
+    const bar = h('div', { class: 'progress' + (done ? ' done' : ''), role: 'progressbar', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': pct, 'aria-label': 'Progresso de pagamento' },
+      h('span', { style: 'width:' + pct + '%' }));
+    if (showPlan && s.expectedPct > pct) {          // trecho que já deveria ter sido pago
+      bar.append(h('i', { class: 'gap' + (s.state === 'late' ? ' late' : ''), style: 'left:' + pct + '%;width:' + (s.expectedPct - pct) + '%' }));
+    }
+    if (showPlan && s.expectedPct > 0 && s.expectedPct < 100) {   // marcador: onde deveria estar hoje
+      bar.append(h('b', { class: 'tick', title: 'Esperado até hoje: ' + Money.format(s.expected), style: 'left:' + s.expectedPct + '%' }));
+    }
+    const lines = [h('div', { class: 'prog-label' }, done ? 'Quitada' : pct + '% pago')];
+    if (showPlan && s.state === 'late') {
+      lines.push(h('div', { class: 'prog-plan late' }, 'Atrasada: ' + Money.format(s.overdueAmount) + ' desde ' + Dates.short(s.oldestDue)));
+    }
+    if (showPlan && s.next) lines.push(h('div', { class: 'prog-plan' }, 'Próxima: ' + Money.format(s.next.amount) + ' ' + UI.inDays(s.next.inDays) + ' (' + Dates.short(s.next.date) + ')'));
+    return h('div', {}, bar, lines);
+  },
+
+  inDays(n) { return n === 0 ? 'hoje' : n === 1 ? 'amanhã' : 'em ' + n + ' dias'; },
+
+  /** Selo do estado do parcelamento (nada para dívidas sem plano ou já quitadas). */
+  planBadge(s) {
+    if (!s.active || s.state === 'paid') return null;
+    if (s.state === 'late') return h('span', { class: 'badge err' }, 'Atrasada · ' + s.daysLate + (s.daysLate === 1 ? ' dia' : ' dias'));
+    if (s.state === 'soon') return h('span', { class: 'badge warn' }, s.next.inDays === 0 ? 'Vence hoje' : 'Vence ' + UI.inDays(s.next.inDays));
+    return h('span', { class: 'badge ok' }, 'Em dia');
   },
 
   statusBadge(d) {
@@ -875,7 +1065,8 @@ const UI = {
   renderDetail(d) {
     $('dDebtor').textContent = d.debtor;
     $('dDesc').textContent = d.description || 'Sem descrição';
-    $('dCreated').textContent = 'Criada em ' + formatDate(d.createdAt);
+    $('dCreated').textContent = 'Início: ' + Dates.format(Model.startOf(d)) + ' · Cadastrada em ' + formatDate(d.createdAt)
+      + (d.installmentCents ? ' · Parcela de ' + Money.format(d.installmentCents) + ' a cada ' + d.periodDays + (d.periodDays === 1 ? ' dia' : ' dias') : '');
     $('dOriginal').textContent = Money.format(Model.original(d));
     $('dBalance').textContent = Money.format(Model.balance(d));
     const st = $('dStatus'); const paid = Model.isPaid(d);
@@ -900,7 +1091,9 @@ const UI = {
 
     // alterações anteriores de nome/descrição da dívida
     $('dRevs').replaceChildren(...(d.revisions || []).map((r) => h('span', { class: 'rev' },
-      'Alterado em ' + formatDate(r.at) + ' — antes: ' + r.debtor + (r.description ? ' · "' + r.description + '"' : ''))));
+      'Alterado em ' + formatDate(r.at) + ' — antes: ' + r.debtor + (r.description ? ' · "' + r.description + '"' : '')
+      + (r.startDate ? ' · início ' + Dates.format(r.startDate) : '')
+      + (r.installmentCents ? ' · parcela ' + Money.format(r.installmentCents) + ' / ' + r.periodDays + ' d' : ''))));
 
     // operações excluídas (guardadas dentro da própria dívida)
     const rem = d.removedOps || [];
@@ -909,6 +1102,48 @@ const UI = {
     $('removedRows').replaceChildren(...rem.map((o) => h('div', { class: 'rev' },
       formatDate(o.at) + ' · ' + TYPE_LABEL[o.type] + ' ' + Money.format(o.amountCents) + (o.description ? ' · "' + o.description + '"' : '') +
       ' — excluída em ' + formatDate(o.removedAt))));
+
+    UI.renderPlan(d);
+  },
+
+  /** Faixa de alerta e cronograma de parcelas (tudo calculado na hora, nada gravado). */
+  renderPlan(d) {
+    const s = Model.schedule(d);
+    const alert = $('dAlert'), box = $('schedBox');
+    if (!s.active) { alert.hidden = true; box.hidden = true; return; }
+
+    if (s.state === 'late') {
+      alert.className = 'alert late';
+      alert.textContent = 'Atrasada há ' + s.daysLate + (s.daysLate === 1 ? ' dia' : ' dias') + ': faltam ' + Money.format(s.overdueAmount)
+        + ' (' + s.overdueCount + (s.overdueCount === 1 ? ' parcela vencida' : ' parcelas vencidas') + '), desde ' + Dates.format(s.oldestDue) + '.'
+        + (s.next ? ' Próxima parcela: ' + Dates.format(s.next.date) + '.' : '');
+      alert.hidden = false;
+    } else if (s.state === 'paid') {
+      alert.hidden = true;
+    } else {
+      alert.className = 'alert ' + (s.state === 'soon' ? 'soon' : 'ok');
+      alert.textContent = (s.state === 'soon' ? 'Vence ' + UI.inDays(s.next.inDays) : 'Em dia') + '. Próxima parcela: ' + Money.format(s.next.amount) + ' em ' + Dates.format(s.next.date) + '.';
+      alert.hidden = false;
+    }
+
+    const LIMIT = 500;
+    const { rows, count } = Model.installments(d, undefined, LIMIT);
+    const label = { paid: ['ok', 'Paga'], late: ['err', 'Atrasada'], today: ['warn', 'Vence hoje'], future: ['neutral', 'Futura'] };
+    const tbody = $('schedRows'); tbody.replaceChildren();
+    for (const r of rows) {
+      const [cls, txt] = label[r.status];
+      const extra = r.status !== 'paid' && r.paidPart > 0 ? ' · ' + Money.format(r.paidPart) + ' já pago' : '';
+      tbody.append(h('tr', {},
+        h('td', { 'data-label': 'Parcela' }, r.index + 'ª'),
+        h('td', { 'data-label': 'Vencimento' }, Dates.format(r.date)),
+        h('td', { 'data-label': 'Valor', class: 'num' }, Money.format(r.amount)),
+        h('td', { 'data-label': 'Situação' }, h('span', { class: 'badge ' + cls }, txt), extra)));
+    }
+    $('schedCount').textContent = count;
+    $('schedNote').hidden = count <= LIMIT;
+    $('schedNote').textContent = 'Mostrando as primeiras ' + LIMIT + ' de ' + count + ' parcelas.';
+    if (box.hidden || box.dataset.id !== d.id) { box.open = s.state === 'late'; box.dataset.id = d.id; }
+    box.hidden = false;
   },
 
   async deleteOp(debt, op) {
@@ -927,11 +1162,16 @@ const UI = {
     $('debtTitle').textContent = debt ? 'Editar dívida' : 'Nova dívida';
     $('debtSubmit').textContent = debt ? 'Salvar alteração' : 'Cadastrar';
     $('debtHint').hidden = !debt;
+    $('fStart').value = debt ? Model.startOf(debt) : Dates.today();
     if (debt) {
       const c = Model.original(debt);
       $('fDebtor').value = debt.debtor;
       $('fAmount').value = Math.floor(c / 100) + ',' + String(c % 100).padStart(2, '0');
       $('fDesc').value = debt.description;
+      if (debt.installmentCents) {
+        $('fInst').value = Math.floor(debt.installmentCents / 100) + ',' + String(debt.installmentCents % 100).padStart(2, '0');
+        $('fPeriod').value = debt.periodDays;
+      }
     }
     $('dlgDebt').showModal(); $('fDebtor').focus();
   },
@@ -963,6 +1203,9 @@ $('filePicker').onchange = (e) => Actions.openFromInput(e.target.files[0]);
 $('bannerClose').onclick = UI.hideBanner;
 
 $('search').oninput = $('filter').onchange = () => UI.renderList();
+const showLate = () => { $('filter').value = 'late'; UI.renderList(); };
+$('stLateCard').onclick = showLate;
+$('stLateCard').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); showLate(); } };
 $('btnAddDebt').onclick = () => UI.openDebtDialog();
 $('btnEditDebt').onclick = () => UI.openDebtDialog(state.data.debts.find((d) => d.id === state.currentId));
 $('btnBack').onclick = () => { state.view = 'list'; state.currentId = null; UI.renderAll(); };
@@ -972,7 +1215,14 @@ $('formDebt').onsubmit = (e) => {
   e.preventDefault();
   try {
     const amountCents = Money.parse($('fAmount').value);
-    const fields = { debtor: $('fDebtor').value, amountCents, description: $('fDesc').value };
+    const instText = $('fInst').value.trim(), perText = $('fPeriod').value.trim();
+    if (perText && !/^\d+$/.test(perText)) throw new Error('O período deve ser um número inteiro de dias.');
+    const fields = {
+      debtor: $('fDebtor').value, amountCents, description: $('fDesc').value,
+      startDate: $('fStart').value,
+      installmentCents: instText ? Money.parse(instText) : null,
+      periodDays: perText ? Number(perText) : null
+    };
     if (state.editingDebtId) {
       const debt = state.data.debts.find((d) => d.id === state.editingDebtId);
       const changed = Model.editDebt(state.data, debt, fields);
